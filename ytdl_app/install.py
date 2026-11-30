@@ -1,0 +1,129 @@
+import os
+import shutil
+import stat
+import sys
+from pathlib import Path
+
+from . import paths, selfupdate
+
+def install_dir() -> Path:
+    if sys.platform == "win32":
+        base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+        return base / "Programs" / "wytdl"
+    return Path.home() / ".local" / "bin"
+
+def target_exe() -> Path:
+    return install_dir() / paths.exe_name("wytdl")
+
+def is_installed() -> bool:
+    if not selfupdate.is_frozen():
+        return False
+    try:
+        return Path(sys.executable).resolve() == target_exe().resolve()
+    except OSError:
+        return False
+
+# --- PATH utilisateur sous Windows (registre) ---
+def _norm(p: str) -> str:
+    return os.path.normcase(os.path.normpath(os.path.expandvars(p)))
+
+def _broadcast_env_change() -> None:
+    try:
+        import ctypes
+        ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, "Environment", 0x0002, 5000, None)
+    except Exception:
+        pass
+
+def _read_user_path(key) -> list:
+    import winreg
+    try:
+        value, _ = winreg.QueryValueEx(key, "Path")
+    except FileNotFoundError:
+        return []
+    return [e for e in value.split(";") if e]
+
+def _write_user_path(key, entries: list) -> None:
+    import winreg
+    winreg.SetValueEx(key, "Path", 0, winreg.REG_EXPAND_SZ, ";".join(entries))
+    _broadcast_env_change()
+
+def add_to_user_path(d: Path) -> bool:
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0,
+                        winreg.KEY_READ | winreg.KEY_WRITE) as key:
+        entries = _read_user_path(key)
+        if any(_norm(e) == _norm(str(d)) for e in entries):
+            return False
+        _write_user_path(key, entries + [str(d)])
+    return True
+
+def remove_from_user_path(d: Path) -> bool:
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0,
+                        winreg.KEY_READ | winreg.KEY_WRITE) as key:
+        entries = _read_user_path(key)
+        kept = [e for e in entries if _norm(e) != _norm(str(d))]
+        if len(kept) == len(entries):
+            return False
+        _write_user_path(key, kept)
+    return True
+
+# --- Commandes ---
+def install() -> int:
+    if not selfupdate.is_frozen():
+        print("L'installation ne fonctionne qu'avec l'exécutable compilé.", file=sys.stderr)
+        return 1
+    dest = target_exe()
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if not is_installed():
+            shutil.copy2(sys.executable, dest)
+            dest.chmod(dest.stat().st_mode | stat.S_IEXEC)
+    except OSError as e:
+        print(f"Installation impossible : {e}", file=sys.stderr)
+        print("Si wytdl est déjà lancé ailleurs, ferme-le puis réessaie.", file=sys.stderr)
+        return 1
+    print(f"wytdl installé dans {dest}")
+
+    if sys.platform == "win32":
+        if add_to_user_path(dest.parent):
+            print("Dossier ajouté au PATH.")
+        print("Ouvre un NOUVEAU terminal puis tape : wytdl --version")
+    else:
+        if str(dest.parent) not in os.environ.get("PATH", "").split(os.pathsep):
+            print("Ajoute cette ligne à ton ~/.bashrc ou ~/.zshrc :")
+            print('  export PATH="$HOME/.local/bin:$PATH"')
+        print("Puis ouvre un nouveau terminal et tape : wytdl --version")
+    return 0
+
+def uninstall() -> int:
+    dest = target_exe()
+    if sys.platform == "win32" and remove_from_user_path(dest.parent):
+        print("Dossier retiré du PATH.")
+    if dest.exists():
+        try:
+            dest.unlink()
+            if sys.platform == "win32":
+                try:
+                    dest.parent.rmdir()
+                except OSError:
+                    pass
+            print("wytdl supprimé.")
+        except OSError:
+            print(f"Impossible de supprimer {dest} (en cours d'utilisation ?).")
+            print(f"Ferme wytdl et supprime le dossier {dest.parent} à la main.")
+    print(f"Les données (yt-dlp, ffmpeg) restent dans {paths.data_dir()} : supprime ce dossier pour tout effacer.")
+    return 0
+
+def offer_install() -> bool:
+    if not selfupdate.is_frozen() or is_installed():
+        return False
+    print("wytdl n'est pas installé sur cet ordinateur.")
+    try:
+        answer = input("Installer maintenant (ajout au PATH) ? [O/n] ").strip().lower()
+        if answer in ("", "o", "oui", "y", "yes"):
+            install()
+        input("Appuie sur Entrée pour fermer.")
+    except EOFError:
+        pass
+    return True
