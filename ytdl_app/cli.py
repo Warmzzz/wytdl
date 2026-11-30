@@ -3,7 +3,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import __version__, engine
+from . import __version__, engine, selfupdate
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
@@ -18,6 +18,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-p", "--playlist", action="store_true", help="télécharger toute la playlist")
     p.add_argument("--update", action="store_true", help="forcer la mise à jour de yt-dlp")
     p.add_argument("--no-update", action="store_true", help="ne pas vérifier les mises à jour")
+    p.add_argument("--self-update", action="store_true", help="mettre à jour wytdl lui-même")
     p.add_argument("-V", "--version", action="store_true", help="afficher les versions")
     return p
 
@@ -35,16 +36,26 @@ def build_command(args, extra) -> list:
 
 def main(argv=None) -> int:
     args, extra = build_parser().parse_known_args(argv)
+    selfupdate.cleanup_old()
 
     if args.version:
         engine.ensure_ytdlp()
         print(f"wytdl {__version__} | yt-dlp {engine.ytdlp_version()}")
         return 0
 
+    if args.self_update:
+        try:
+            selfupdate.self_update()
+            return 0
+        except Exception as e:
+            print(f"Échec de la mise à jour : {e}", file=sys.stderr)
+            return 1
+
     engine.ensure_ytdlp()
     if args.update:
         return 0 if engine.update_ytdlp() else 1
     if not args.no_update:
+        selfupdate.maybe_self_update()
         engine.maybe_update()
     if not args.urls:
         build_parser().print_help()

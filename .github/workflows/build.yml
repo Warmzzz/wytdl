@@ -29,14 +29,18 @@ jobs:
       - name: Test rapide de l'exe
         run: dist\wytdl.exe --help
 
+      - name: Renommer l'exe
+        run: Rename-Item dist\wytdl.exe wytdl-windows.exe
+
       - uses: actions/upload-artifact@v4
         with:
           name: wytdl-windows
-          path: dist/wytdl.exe
+          path: dist/wytdl-windows.exe
 
       - name: Publier la release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/wytdl.exe
+          files: dist/wytdl-windows.exe
           generate_release_notes: true
+          

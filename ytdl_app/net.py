@@ -1,4 +1,5 @@
 import os
+import json
 import urllib.request
 from pathlib import Path
 
@@ -21,3 +22,11 @@ def download_file(url: str, dest: Path, label: str) -> None:
 
     print()
     os.replace(tmp, dest)
+
+def fetch_json(url: str, timeout: int = 10) -> dict:
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": "wytdl", "Accept": "application/vnd.github+json"},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.load(r)

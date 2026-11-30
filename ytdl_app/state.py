@@ -14,11 +14,11 @@ def save(data: dict) -> None:
     except OSError:
         pass
 
-def mark_checked() -> None:
+def mark_checked(key: str = "last_update_check") -> None:
     s = load()
-    s["last_update_check"] = time.time()
+    s[key] = time.time()
     save(s)
 
-def seconds_since_check() -> float:
-    s = load()
-    return time.time() - s.get("last_update_check", 0)
+
+def seconds_since_check(key: str = "last_update_check") -> float:
+    return time.time() - load().get(key, 0)
