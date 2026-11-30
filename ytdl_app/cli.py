@@ -7,7 +7,7 @@ from . import __version__, engine
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prof="wytdl",
+        prog="wytdl",
         description="Téléchargeur léger basé sur yt-dlp (mise à jour automatique du moteur).",
         epilog="Toute option inconnue est transmise telle quelle à yt-dlp.",
     )
