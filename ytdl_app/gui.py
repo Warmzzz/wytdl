@@ -1,6 +1,8 @@
 from pathlib import Path
 from tkinter import filedialog
 import customtkinter as ctk
+import queue
+import threading
 
 from . import __version__, downloader
 
@@ -55,6 +57,11 @@ class App(ctk.CTk):
         self.log_box = ctk.CTkTextbox(self, state="disabled")
         self.log_box.grid(row=5, column=0, padx=16, pady=(8, 16), sticky="nsew")
 
+        self.events = queue.Queue()
+        self.download = None
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.after(100, self._poll)
+
     def _on_mode_change(self, value: str) -> None:
         self.quality.configure(state="normal" if value == "Vidéo" else "disabled")
 
@@ -78,10 +85,67 @@ class App(ctk.CTk):
         )
 
     def _on_download(self) -> None:
+        if self.download is not None:
+            self.status.configure(text="Annulation...")
+            self.download.cancel()
+            return
         opts = self._collect_options()
         if opts is None:
             return
-        self.log(f"Prêt à lancer : {opts}")
+        self.download = downloader.Download(opts)
+        self.bar.set(0)
+        self.status.configure(text="Démarrage...")
+        self.download_btn.configure(text="Annuler")
+        threading.Thread(target=self._worker, args=(self.download,), daemon=True).start()
+
+    def _worker(self, download) -> None:
+        def on_line(line: str) -> None:
+            if line.startswith(downloader.PROGRESS_PREFIX):
+                progress = downloader.parse_progress(line)
+                if progress:
+                    self.events.put(("progress", progress))
+            elif line:
+                self.events.put(("line", line))
+
+        try:
+            self.events.put(("done", download.start(on_line)))
+        except Exception as e:
+            self.events.put(("error", str(e)))
+
+    def _poll(self) -> None:
+        try:
+            while True:
+                kind, payload = self.events.get_nowait()
+                if kind == "line":
+                    self.log(payload)
+                elif kind == "progress":
+                    pct, speed, eta = payload
+                    self.bar.set(pct / 100)
+                    self.status.configure(text=f"{pct:.0f} %  ·  {speed}  ·  reste {eta}")
+                elif kind == "done":
+                    if self.download.cancelled:
+                        self._finish("Annulé")
+                    elif payload == 0:
+                        self.bar.set(1)
+                        self._finish("Terminé")
+                    else:
+                        self._finish(f"Échec (code {payload})")
+                elif kind == "error":
+                    self.log(f"Erreur : {payload}")
+                    self._finish("Erreur")
+        except queue.Empty:
+            pass
+        self.after(100, self._poll)
+
+    def _finish(self, message: str) -> None:
+        self.download = None
+        self.download_btn.configure(text="Télécharger")
+        self.status.configure(text=message)
+
+    def _on_close(self) -> None:
+        if self.download is not None:
+            self.download.cancel()
+        self.destroy()
 
     def log(self, text: str) -> None:
         self.log_box.configure(state="normal")
