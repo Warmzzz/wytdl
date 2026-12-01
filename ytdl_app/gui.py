@@ -1,16 +1,45 @@
+import queue
+import re
+import sys
+import threading
 from pathlib import Path
 from tkinter import filedialog
-import customtkinter as ctk
-import queue
-import threading
 
-from . import __version__, downloader
+import customtkinter as ctk
+
+from . import __version__, downloader, engine
 
 QUALITIES = {"Max": None, "1080p": 1080, "720p": 720, "480p": 480, "360p": 360}
 
 def default_folder() -> Path:
     downloads = Path.home() / "Downloads"
     return downloads if downloads.exists() else Path.home()
+
+_SEP = re.compile(r"[\r\n]")
+_PCT = re.compile(r"^(.*?):\s*(\d+)%$")
+
+
+class QueueWriter:
+    def __init__(self, events):
+        self.events = events
+        self.buf = ""
+
+    def write(self, text):
+        *done, self.buf = _SEP.split(self.buf + text)
+        for segment in done:
+            segment = segment.strip()
+            match = _PCT.match(segment)
+            if match:
+                self.events.put(("install", (match.group(1), int(match.group(2)))))
+            elif segment:
+                self.events.put(("line", segment))
+        return len(text)
+
+    def flush(self):
+        pass
+
+    def isatty(self):
+        return False
 
 class App(ctk.CTk):
     def __init__(self):
@@ -55,12 +84,20 @@ class App(ctk.CTk):
         self.status.pack(fill="x", pady=(4, 0))
 
         self.log_box = ctk.CTkTextbox(self, state="disabled")
-        self.log_box.grid(row=5, column=0, padx=16, pady=(8, 16), sticky="nsew")
+        self.log_box.grid(row=5, column=0, padx=16, pady=(8, 8), sticky="nsew")
+
+        tools = ctk.CTkFrame(self, fg_color="transparent")
+        tools.grid(row=6, column=0, padx=16, pady=(0, 16), sticky="ew")
+        self.update_btn = ctk.CTkButton(tools, text="Mettre à jour yt-dlp", width=170, command=self._on_update_engine)
+        self.update_btn.pack(side="left")
 
         self.events = queue.Queue()
         self.download = None
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.after(100, self._poll)
+
+        self.busy = False
+        self.after(300, self._startup)
 
     def _on_mode_change(self, value: str) -> None:
         self.quality.configure(state="normal" if value == "Vidéo" else "disabled")
@@ -96,6 +133,7 @@ class App(ctk.CTk):
         self.bar.set(0)
         self.status.configure(text="Démarrage...")
         self.download_btn.configure(text="Annuler")
+        self.update_btn.configure(state="disabled")
         threading.Thread(target=self._worker, args=(self.download,), daemon=True).start()
 
     def _worker(self, download) -> None:
@@ -108,7 +146,12 @@ class App(ctk.CTk):
                 self.events.put(("line", line))
 
         try:
-            self.events.put(("done", download.start(on_line)))
+            rc = download.start(on_line)
+            if rc != 0 and not download.cancelled:
+                self.events.put(("line", "Échec : mise à jour du moteur puis nouvel essai..."))
+                if engine.update_ytdlp():
+                    rc = download.start(on_line)
+            self.events.put(("done", rc))
         except Exception as e:
             self.events.put(("error", str(e)))
 
@@ -133,6 +176,14 @@ class App(ctk.CTk):
                 elif kind == "error":
                     self.log(f"Erreur : {payload}")
                     self._finish("Erreur")
+                elif kind == "install":
+                    label, pct = payload
+                    self.bar.set(pct / 100)
+                    self.status.configure(text=f"{label} : {pct} %")
+                elif kind == "task_done":
+                    self._set_busy(False)
+                    self.bar.set(0)
+                    self.status.configure(text="Prêt")
         except queue.Empty:
             pass
         self.after(100, self._poll)
@@ -141,11 +192,43 @@ class App(ctk.CTk):
         self.download = None
         self.download_btn.configure(text="Télécharger")
         self.status.configure(text=message)
+        self.update_btn.configure(state="normal")
 
     def _on_close(self) -> None:
         if self.download is not None:
             self.download.cancel()
         self.destroy()
+
+    def _set_busy(self, busy: bool) -> None:
+        self.busy = busy
+        state = "disabled" if busy else "normal"
+        self.download_btn.configure(state=state)
+        self.update_btn.configure(state=state)
+
+    def _run_task(self, label: str, func) -> None:
+        self._set_busy(True)
+        self.bar.set(0)
+        self.status.configure(text=label)
+
+        def worker():
+            try:
+                func()
+            except Exception as e:
+                self.events.put(("line", f"Erreur : {e}"))
+            self.events.put(("task_done", label))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _startup(self) -> None:
+        def task():
+            engine.ensure_ytdlp()
+            engine.ffmpeg_args()
+            engine.maybe_update()
+
+        self._run_task("Préparation du moteur...", task)
+
+    def _on_update_engine(self) -> None:
+        self._run_task("Mise à jour de yt-dlp...", engine.update_ytdlp)
 
     def log(self, text: str) -> None:
         self.log_box.configure(state="normal")
@@ -156,4 +239,6 @@ class App(ctk.CTk):
 def launch() -> None:
     ctk.set_appearance_mode("system")
     ctk.set_default_color_theme("blue")
-    App().mainloop()
+    app = App()
+    sys.stdout = sys.stderr = QueueWriter(app.events)
+    app.mainloop()

@@ -7,6 +7,13 @@ import sys
 
 from . import engine
 
+CREATE_NO_WINDOW = engine.CREATE_NO_WINDOW
+PROGRESS_PREFIX = "wytdl-progress|"
+PROGRESS_TEMPLATE = (
+    "download:" + PROGRESS_PREFIX
+    + "%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s"
+)
+
 @dataclass
 class Options:
     urls: list
@@ -31,13 +38,6 @@ def build_command(opts: Options) -> list:
 def run(opts: Options) -> int:
     return subprocess.call(build_command(opts))
 
-CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
-PROGRESS_PREFIX = "wytdl-progress|"
-PROGRESS_TEMPLATE = (
-    "download:" + PROGRESS_PREFIX
-    + "%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s"
-)
-
 def parse_progress(line: str):
     try:
         _, pct, speed, eta = line.split("|")
@@ -46,8 +46,6 @@ def parse_progress(line: str):
         return None
 
 class Download:
-    """Un téléchargement dont on capture la sortie (usage interface)."""
-
     def __init__(self, opts: Options):
         self.opts = opts
         self.proc = None

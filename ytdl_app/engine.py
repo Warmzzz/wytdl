@@ -7,6 +7,8 @@ import zipfile
 
 from . import net, paths, state
 
+CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
+
 CHECK_EVERY = 24 * 3600 # 1 verif / jour
 
 _YTDLP_BASE = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/"
@@ -39,7 +41,17 @@ def ensure_ytdlp():
 
 def update_ytdlp() -> bool:
     print("Mise à jour de yt-dlp...")
-    ok = subprocess.call([str(ensure_ytdlp()), "-U"]) == 0
+    proc = subprocess.run(
+        [str(ensure_ytdlp()), "-U"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=CREATE_NO_WINDOW,
+    )
+    if proc.stdout.strip():
+        print(proc.stdout.strip())
+    ok = proc.returncode == 0
     if not ok:
         try:
             _install_ytdlp()
@@ -59,7 +71,7 @@ def maybe_update() -> None:
 
 def ytdlp_version() -> str:
     try:
-        out = subprocess.run([str(ytdlp_path()), "--version"], capture_output=True, text=True)
+        out = subprocess.run([str(ytdlp_path()), "--version"], capture_output=True, text=True, creationflags=CREATE_NO_WINDOW)
         return out.stdout.strip() or "?"
     except OSError:
         return "non installé"
