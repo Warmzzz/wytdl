@@ -3,11 +3,11 @@ import re
 import sys
 import threading
 from pathlib import Path
-from tkinter import filedialog
+from tkinter import filedialog, PhotoImage
 
 import customtkinter as ctk
 
-from . import __version__, downloader, engine, flavor, install, selfupdate
+from . import __version__, downloader, engine, flavor, install, selfupdate, paths
 
 QUALITIES = {"Max": None, "1080p": 1080, "720p": 720, "480p": 480, "360p": 360}
 
@@ -45,6 +45,7 @@ class App(ctk.CTk):
     def __init__(self):
         super().__init__()
         self.title(f"wytdl {__version__}")
+        self.after(250, self._set_icon)
         self.geometry("680x560")
         self.minsize(560, 480)
         self.columnconfigure(0, weight=1)
@@ -106,6 +107,16 @@ class App(ctk.CTk):
 
         self.busy = False
         self.after(300, self._startup)
+
+    def _set_icon(self) -> None:
+        try:
+            if sys.platform == "win32":
+                self.iconbitmap(str(paths.resource("assets/icon.ico")))
+            else:
+                self._icon = PhotoImage(file=str(paths.resource("assets/icon.png")))
+                self.iconphoto(True, self._icon)
+        except Exception:
+            pass
 
     def _on_mode_change(self, value: str) -> None:
         self.quality.configure(state="normal" if value == "Vidéo" else "disabled")

@@ -1,5 +1,10 @@
 import subprocess
 import sys
+import os
+
+from pathlib import Path
+
+ICON = Path("assets") / "icon.ico"
 
 try:
     import PyInstaller  # noqa: F401
@@ -17,9 +22,12 @@ TARGETS = {
 }
 
 def build(target: str) -> None:
-    subprocess.check_call(
-        [sys.executable, "-m", "PyInstaller", "--onefile", "--clean", "--noconfirm", *TARGETS[target]]
-    )
+    cmd = [sys.executable, "-m", "PyInstaller", "--onefile", "--clean", "--noconfirm"]
+    if sys.platform == "win32" and ICON.exists():
+        cmd += ["--icon", str(ICON)]
+    if target == "gui":
+        cmd += ["--add-data", f"assets{os.pathsep}assets"]
+    subprocess.check_call(cmd + TARGETS[target])
 
 if __name__ == "__main__":
     wanted = sys.argv[1:] or list(TARGETS)

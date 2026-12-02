@@ -25,3 +25,7 @@ def exe_name(name: str) -> str:
 
 def state_file() -> Path:
     return data_dir() / "state.json"
+
+def resource(relative: str) -> Path:
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+    return base / relative
