@@ -9,8 +9,21 @@ permissions:
   contents: write
 
 jobs:
-  build-windows:
-    runs-on: windows-latest
+  build:
+    name: ${{ matrix.asset }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, target: cli, built: wytdl.exe,     asset: wytdl-windows.exe }
+          - { os: windows-latest, target: gui, built: wytdl-gui.exe, asset: wytdl-gui-windows.exe }
+          - { os: ubuntu-22.04,   target: cli, built: wytdl,         asset: wytdl-linux }
+          - { os: ubuntu-22.04,   target: gui, built: wytdl-gui,     asset: wytdl-gui-linux }
+          - { os: macos-latest,   target: cli, built: wytdl,         asset: wytdl-macos }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
 
@@ -23,24 +36,37 @@ jobs:
       - name: Installer les dépendances de build
         run: pip install -r requirements-dev.txt
 
-      - name: Compiler l'exe
-        run: python build.py
+      - name: Compiler
+        run: python build.py ${{ matrix.target }}
 
-      - name: Test rapide de l'exe
-        run: dist\wytdl.exe --help
+      - name: Test rapide (CLI)
+        if: matrix.target == 'cli'
+        run: dist/${{ matrix.built }} --help
 
-      - name: Renommer l'exe
-        run: Rename-Item dist\wytdl.exe wytdl-windows.exe
+      - name: Vérifier le fichier (GUI)
+        if: matrix.target == 'gui'
+        run: ls -l dist/${{ matrix.built }}
+
+      - name: Renommer
+        run: mv dist/${{ matrix.built }} dist/${{ matrix.asset }}
 
       - uses: actions/upload-artifact@v4
         with:
-          name: wytdl-windows
-          path: dist/wytdl-windows.exe
+          name: ${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}
 
-      - name: Publier la release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
         with:
-          files: dist/wytdl-windows.exe
+          path: dist
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
           generate_release_notes: true
           
