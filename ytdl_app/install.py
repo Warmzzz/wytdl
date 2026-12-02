@@ -4,7 +4,9 @@ import stat
 import sys
 from pathlib import Path
 
-from . import paths, selfupdate
+from . import paths, selfupdate, flavor
+
+BINARIES = ("wytdl", "wytdl-gui")
 
 def install_dir() -> Path:
     if sys.platform == "win32":
@@ -13,7 +15,7 @@ def install_dir() -> Path:
     return Path.home() / ".local" / "bin"
 
 def target_exe() -> Path:
-    return install_dir() / paths.exe_name("wytdl")
+    return install_dir() / paths.exe_name(flavor.name)
 
 def is_installed() -> bool:
     if not selfupdate.is_frozen():
@@ -46,6 +48,24 @@ def _write_user_path(key, entries: list) -> None:
     import winreg
     winreg.SetValueEx(key, "Path", 0, winreg.REG_EXPAND_SZ, ";".join(entries))
     _broadcast_env_change()
+
+def _delete_after_exit(dest: Path) -> None:
+    import subprocess
+    cmd = f'cmd /c "ping -n 4 127.0.0.1 >nul & del /f /q "{dest}" & rmdir "{dest.parent}""'
+    subprocess.Popen(cmd, creationflags=0x00000008 | 0x00000200, close_fds=True)
+
+def _move_exe(src: Path, dest: Path) -> bool:
+    try:
+        os.replace(src, dest)
+        return True
+    except OSError:
+        pass
+    shutil.copy2(src, dest)
+    try:
+        src.unlink()
+        return True
+    except OSError:
+        return False
 
 def add_to_user_path(d: Path) -> bool:
     import winreg
@@ -85,33 +105,45 @@ def install() -> int:
         return 1
     print(f"wytdl installé dans {dest}")
 
+    hint = "wytdl --version" if flavor.name == "wytdl" else flavor.name
+
     if sys.platform == "win32":
         if add_to_user_path(dest.parent):
             print("Dossier ajouté au PATH.")
-        print("Ouvre un NOUVEAU terminal puis tape : wytdl --version")
+        print(f"Ouvre un NOUVEAU terminal puis tape : {hint}")
     else:
         if str(dest.parent) not in os.environ.get("PATH", "").split(os.pathsep):
             print("Ajoute cette ligne à ton ~/.bashrc ou ~/.zshrc :")
             print('  export PATH="$HOME/.local/bin:$PATH"')
-        print("Puis ouvre un nouveau terminal et tape : wytdl --version")
+        print(f"Puis ouvre un nouveau terminal et tape : {hint}")
     return 0
 
 def uninstall() -> int:
-    dest = target_exe()
-    if sys.platform == "win32" and remove_from_user_path(dest.parent):
+    d = install_dir()
+    if sys.platform == "win32" and remove_from_user_path(d):
         print("Dossier retiré du PATH.")
-    if dest.exists():
+    me = Path(sys.executable).resolve()
+    running = None
+    for name in BINARIES:
+        exe = d / paths.exe_name(name)
+        if not exe.exists():
+            continue
         try:
-            dest.unlink()
-            if sys.platform == "win32":
-                try:
-                    dest.parent.rmdir()
-                except OSError:
-                    pass
-            print("wytdl supprimé.")
+            exe.unlink()
+            print(f"{exe.name} supprimé.")
         except OSError:
-            print(f"Impossible de supprimer {dest} (en cours d'utilisation ?).")
-            print(f"Ferme wytdl et supprime le dossier {dest.parent} à la main.")
+            if sys.platform == "win32" and exe.resolve() == me:
+                running = exe
+            else:
+                print(f"Impossible de supprimer {exe} (en cours d'utilisation ?).")
+    if running:
+        _delete_after_exit(running)
+        print(f"{running.name} sera supprimé dès que cette fenêtre se ferme.")
+    elif sys.platform == "win32":
+        try:
+            d.rmdir()
+        except OSError:
+            pass
     print(f"Les données (yt-dlp, ffmpeg) restent dans {paths.data_dir()} : supprime ce dossier pour tout effacer.")
     return 0
 

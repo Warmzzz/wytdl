@@ -3,18 +3,17 @@ import re
 import stat
 import sys
 from pathlib import Path
-from . import __version__, net, state
+from . import __version__, net, state, flavor
 
 GITHUB_REPO = "warmzzz/wytdl"
 API_LATEST = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 CHECK_EVERY = 24 * 3600
-STATE_KEY = "last_self_update_check"
+SUFFIX = {"win32": "windows.exe", "darwin": "macos", "linux": "linux"}
 
-ASSET = {
-    "win32": "wytdl-windows.exe",
-    "darwin": "wytdl-macos",
-    "linux": "wytdl-linux",
-}
+
+def asset_name():
+    suffix = SUFFIX.get(_platform_key())
+    return f"{flavor.name}-{suffix}" if suffix else None
 
 def _platform_key() -> str:
     return "linux" if sys.platform.startswith("linux") else sys.platform
@@ -40,7 +39,7 @@ def cleanup_old() -> None:
 
 def latest_release():
     data = net.fetch_json(API_LATEST)
-    wanted = ASSET.get(_platform_key())
+    wanted = asset_name()
     for asset in data.get("assets", []):
         if asset["name"] == wanted:
             return data["tag_name"], asset["browser_download_url"]
@@ -80,10 +79,11 @@ def self_update(quiet: bool = False) -> bool:
 
 
 def maybe_self_update() -> None:
-    if not is_frozen() or state.seconds_since_check(STATE_KEY) < CHECK_EVERY:
+    key = f"last_self_update_check_{flavor.name}"
+    if not is_frozen() or state.seconds_since_check(key) < CHECK_EVERY:
         return
-    state.mark_checked(STATE_KEY) 
+    state.mark_checked(key)
     try:
         self_update(quiet=True)
     except Exception as e:
-        print(f"Vérification de la mise à jour de wytdl impossible : {e}", file=sys.stderr)
+        print(f"Vérification de la mise à jour impossible : {e}", file=sys.stderr)

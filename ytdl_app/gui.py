@@ -7,7 +7,7 @@ from tkinter import filedialog
 
 import customtkinter as ctk
 
-from . import __version__, downloader, engine
+from . import __version__, downloader, engine, flavor, install, selfupdate
 
 QUALITIES = {"Max": None, "1080p": 1080, "720p": 720, "480p": 480, "360p": 360}
 
@@ -91,10 +91,18 @@ class App(ctk.CTk):
         self.update_btn = ctk.CTkButton(tools, text="Mettre à jour yt-dlp", width=170, command=self._on_update_engine)
         self.update_btn.pack(side="left")
 
+        self.selfupdate_btn = ctk.CTkButton(tools, text="Mettre à jour wytdl", width=170, command=self._on_self_update)
+        self.selfupdate_btn.pack(side="left", padx=8)
+        self.install_btn = ctk.CTkButton(tools, text="Installer wytdl", width=150, command=self._on_install)
+        self.install_btn.pack(side="left")
+
         self.events = queue.Queue()
         self.download = None
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.after(100, self._poll)
+
+        self.install_done = not selfupdate.is_frozen() or install.is_installed()
+        self._lock_tools(False)
 
         self.busy = False
         self.after(300, self._startup)
@@ -133,7 +141,7 @@ class App(ctk.CTk):
         self.bar.set(0)
         self.status.configure(text="Démarrage...")
         self.download_btn.configure(text="Annuler")
-        self.update_btn.configure(state="disabled")
+        self._lock_tools(True)
         threading.Thread(target=self._worker, args=(self.download,), daemon=True).start()
 
     def _worker(self, download) -> None:
@@ -192,18 +200,23 @@ class App(ctk.CTk):
         self.download = None
         self.download_btn.configure(text="Télécharger")
         self.status.configure(text=message)
-        self.update_btn.configure(state="normal")
+        self._lock_tools(False)
 
     def _on_close(self) -> None:
         if self.download is not None:
             self.download.cancel()
         self.destroy()
 
+    def _lock_tools(self, locked: bool) -> None:
+        state = "disabled" if locked else "normal"
+        self.update_btn.configure(state=state)
+        self.selfupdate_btn.configure(state=state)
+        self.install_btn.configure(state="disabled" if locked or self.install_done else "normal")
+
     def _set_busy(self, busy: bool) -> None:
         self.busy = busy
-        state = "disabled" if busy else "normal"
-        self.download_btn.configure(state=state)
-        self.update_btn.configure(state=state)
+        self.download_btn.configure(state="disabled" if busy else "normal")
+        self._lock_tools(busy)
 
     def _run_task(self, label: str, func) -> None:
         self._set_busy(True)
@@ -219,10 +232,21 @@ class App(ctk.CTk):
 
         threading.Thread(target=worker, daemon=True).start()
 
+    def _on_self_update(self) -> None:
+        self._run_task("Recherche de mises à jour de wytdl...", selfupdate.self_update)
+
+    def _on_install(self) -> None:
+        def task():
+            if install.install() == 0:
+                self.install_done = True
+
+        self._run_task("Installation...", task)
+
     def _startup(self) -> None:
         def task():
             engine.ensure_ytdlp()
             engine.ffmpeg_args()
+            selfupdate.maybe_self_update()
             engine.maybe_update()
 
         self._run_task("Préparation du moteur...", task)
@@ -237,6 +261,8 @@ class App(ctk.CTk):
         self.log_box.configure(state="disabled")
 
 def launch() -> None:
+    flavor.name = "wytdl-gui"
+    selfupdate.cleanup_old()
     ctk.set_appearance_mode("system")
     ctk.set_default_color_theme("blue")
     app = App()
