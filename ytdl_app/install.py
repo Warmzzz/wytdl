@@ -4,7 +4,7 @@ import stat
 import sys
 from pathlib import Path
 
-from . import paths, selfupdate, flavor
+from . import engine, paths, selfupdate, flavor
 
 BINARIES = ("wytdl", "wytdl-gui")
 
@@ -53,6 +53,42 @@ def _delete_after_exit(dest: Path) -> None:
     import subprocess
     cmd = f'cmd /c "ping -n 4 127.0.0.1 >nul & del /f /q "{dest}" & rmdir "{dest.parent}""'
     subprocess.Popen(cmd, creationflags=0x00000008 | 0x00000200, close_fds=True)
+
+def start_menu_shortcut() -> Path:
+    appdata = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
+    return appdata / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "wytdl.lnk"
+
+
+def create_start_menu_shortcut(target: Path) -> bool:
+    import subprocess
+
+    lnk = start_menu_shortcut()
+    script = (
+        "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:WYTDL_LNK);"
+        "$s.TargetPath = $env:WYTDL_TARGET;"
+        "$s.IconLocation = $env:WYTDL_TARGET + ',0';"
+        "$s.Description = 'wytdl';"
+        "$s.Save()"
+    )
+    try:
+        lnk.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+            env={**os.environ, "WYTDL_LNK": str(lnk), "WYTDL_TARGET": str(target)},
+            check=True,
+            capture_output=True,
+            creationflags=engine.CREATE_NO_WINDOW,
+        )
+        return True
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def remove_start_menu_shortcut() -> None:
+    try:
+        start_menu_shortcut().unlink(missing_ok=True)
+    except OSError:
+        pass
 
 def _move_exe(src: Path, dest: Path) -> bool:
     try:
@@ -110,6 +146,13 @@ def install() -> int:
     if sys.platform == "win32":
         if add_to_user_path(dest.parent):
             print("Dossier ajouté au PATH.")
+
+        if flavor.name == "wytdl-gui":
+            if create_start_menu_shortcut(dest):
+                print("Raccourci ajouté au menu Démarrer.")
+            else:
+                print("Raccourci non créé (PowerShell indisponible ?).")
+
         print(f"Ouvre un NOUVEAU terminal puis tape : {hint}")
     else:
         if str(dest.parent) not in os.environ.get("PATH", "").split(os.pathsep):
@@ -123,6 +166,10 @@ def uninstall() -> int:
     if sys.platform == "win32" and remove_from_user_path(d):
         print("Dossier retiré du PATH.")
     me = Path(sys.executable).resolve()
+
+    if sys.platform == "win32":
+        remove_start_menu_shortcut()
+
     running = None
     for name in BINARIES:
         exe = d / paths.exe_name(name)
